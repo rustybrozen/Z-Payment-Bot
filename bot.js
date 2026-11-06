@@ -252,7 +252,7 @@ async function sendBillToPendingUsers() {
         try {
             const encodedAccountName = encodeURIComponent(ACCOUNT_NAME);
             const encodedTransactionCode = encodeURIComponent(transactionCode);
-            const dynamicQrUrl = `https://img.vietqr.io/image/${BANK_ID}-${ACCOUNT_NO}-compact2.jpg?amount=${remaining}&addInfo=${encodedTransactionCode}&accountName=${encodedAccountName}`;
+            const dynamicQrUrl = `https://qr.sepay.vn/img?bank=${BANK_ID}&acc=${ACCOUNT_NO}&template=compact&amount=${remaining}&des=${encodedTransactionCode}`;
 
             let billCaption = `THÔNG BÁO THANH TOÁN (Tháng ${monthStr}/${yearStr})\n` +
                 `Quét mã QR hoặc chuyển khoản theo thông tin bên dưới:\n\n` +
@@ -583,7 +583,7 @@ bot.onText(/\/test/, async (msg) => {
         const transactionCode = `YTPF${cleanMonthKey}TEST`;
         const encodedAccountName = encodeURIComponent(ACCOUNT_NAME);
         const encodedTransactionCode = encodeURIComponent(transactionCode);
-        const dynamicQrUrl = `https://img.vietqr.io/image/${BANK_ID}-${ACCOUNT_NO}-compact2.jpg?amount=${remaining}&addInfo=${encodedTransactionCode}&accountName=${encodedAccountName}`;
+        const dynamicQrUrl = `https://qr.sepay.vn/img?bank=${BANK_ID}&acc=${ACCOUNT_NO}&template=compact&amount=${remaining}&des=${encodedTransactionCode}`;
 
         let testCaption = `[BẢN TEST] THÔNG BÁO THANH TOÁN (Tháng ${monthStr}/${yearStr})\n` +
             `Quét mã QR hoặc chuyển khoản theo thông tin bên dưới:\n\n` +
