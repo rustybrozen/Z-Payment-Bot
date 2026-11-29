@@ -107,6 +107,14 @@ app.post(WEBHOOK_PATH, (req, res) => {
     res.sendStatus(200);
 });
 
+bot.onText(/\/batthongbaoadmin/, async (msg) => {
+    if (!isAdmin(msg.chat.id)) return;
+    const current = await db.get("SELECT value FROM config WHERE key = 'notify_admin'");
+    const nextVal = current?.value === '1' ? '0' : '1';
+    await db.run("INSERT OR REPLACE INTO config (key, value) VALUES ('notify_admin', ?)", [nextVal]);
+    bot.sendMessage(msg.chat.id, `Đã ${nextVal === '1' ? 'BẬT' : 'TẮT'} gửi thông báo QR cho Admin.`);
+});
+
 async function resolveActiveUser(targetInput) {
     const cleanInput = String(targetInput).trim();
     const indexNum = parseInt(cleanInput, 10);
@@ -241,8 +249,11 @@ async function sendBillToPendingUsers() {
 
     let successCount = 0;
 
+    const configNotifyAdmin = await db.get("SELECT value FROM config WHERE key = 'notify_admin'");
+    const shouldNotifyAdmin = configNotifyAdmin?.value === '1';
+
     for (const user of unpaidUsers) {
-        if (isAdmin(user.id)) continue;
+        if (isAdmin(user.id) && !shouldNotifyAdmin) continue;
 
         const shortId = user.id.length > 6 ? user.id.slice(-6) : user.id;
         const transactionCode = `YTPF${cleanMonthKey}${shortId}`;
