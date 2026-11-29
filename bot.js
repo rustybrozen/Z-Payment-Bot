@@ -310,7 +310,7 @@ async function sendBillToPendingUsers({ createNewMonth = true, isManual = false 
                 `Chủ tài khoản: ${ACCOUNT_NAME}\n` +
                 `Số tiền: ${remaining} VNĐ\n` +
                 `Nội dung: ${transactionCode}\n` +
-                (paidSoFar > 0 ? `Đã đóng trước: ${paidSoFar} VNĐ\nCòn thiếu: ${remaining} VNĐ\n` : '') +
+                `Số tiền cần đóng: ${remaining} VNĐ\n` +
                 `\nLưu ý: Bắt buộc chuyển đúng nội dung để hệ thống tự động gạch nợ.`;
 
             await bot.sendPhoto(user.id, dynamicQrUrl, { caption: billCaption });
