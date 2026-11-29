@@ -15,7 +15,9 @@ process.on('uncaughtException', (err) => {
     console.error('Uncaught Exception:', err);
 });
 
-const ADMIN_ID = process.env.ADMIN_ID;
+const ADMIN_IDS = (process.env.ADMIN_ID || '').split(',').map(id => id.trim()).filter(Boolean);
+const isAdmin = (id) => ADMIN_IDS.includes(String(id));
+const notifyAdmins = (text) => Promise.all(ADMIN_IDS.map(id => bot.sendMessage(id, text).catch(() => {})));
 const TOKEN = process.env.ZAPPS_TOKEN;
 const BANK_ID = process.env.BANK_ID;
 const ACCOUNT_NO = process.env.ACCOUNT_NO;
@@ -127,7 +129,7 @@ async function checkCompletionAndNotify(monthKey) {
         const totalPaid = await db.get("SELECT count(*) as count FROM payments WHERE month_key = ? AND status = 'paid'", [monthKey]);
 
         if (totalActive.count > 0 && totalPaid.count === totalActive.count) {
-            bot.sendMessage(ADMIN_ID, `Tất cả thành viên đã đóng đủ tiền tháng ${monthKey}!`);
+            notifyAdmins( `Tất cả thành viên đã đóng đủ tiền tháng ${monthKey}!`);
         }
     } catch (e) {
         console.error(e);
@@ -177,7 +179,7 @@ app.post('/sw', async (req, res) => {
 
                     const successMsg = `XÁC NHẬN THANH TOÁN THÀNH CÔNG\n\nTháng: ${payment.month_key}\nĐã nhận: ${newTotalPaid} VNĐ\n\nCảm ơn bạn đã thanh toán!`;
                     await bot.sendMessage(payment.user_id, successMsg);
-                    await bot.sendMessage(ADMIN_ID, `User ${user ? user.name : payment.user_id} đã đóng ĐỦ tiền (${newTotalPaid}đ) - Tháng ${payment.month_key}`);
+                    await notifyAdmins( `User ${user ? user.name : payment.user_id} đã đóng ĐỦ tiền (${newTotalPaid}đ) - Tháng ${payment.month_key}`);
 
                     await checkCompletionAndNotify(payment.month_key);
                 } else {
@@ -185,7 +187,7 @@ app.post('/sw', async (req, res) => {
 
                     const failMsg = `THÔNG BÁO CỘNG DỒN:\n\nHệ thống vừa nhận: ${incomingAmount} VNĐ\nTổng đã đóng: ${newTotalPaid} VNĐ\nSố tiền cần đóng: ${requiredAmount} VNĐ\n\nCòn thiếu: ${remaining} VNĐ\nVui lòng chuyển nốt số còn lại nhé!`;
                     await bot.sendMessage(payment.user_id, failMsg);
-                    await bot.sendMessage(ADMIN_ID, `User ${user ? user.name : payment.user_id} đóng thiếu.\nTổng đã đóng: ${newTotalPaid}\nCòn thiếu: ${remaining}`);
+                    await notifyAdmins( `User ${user ? user.name : payment.user_id} đóng thiếu.\nTổng đã đóng: ${newTotalPaid}\nCòn thiếu: ${remaining}`);
                 }
 
                 return res.json({ success: true });
@@ -233,14 +235,14 @@ async function sendBillToPendingUsers() {
     `, [monthKey]);
 
     if (unpaidUsers.length === 0) {
-        bot.sendMessage(ADMIN_ID, "Tất cả thành viên đều đã đóng đủ tiền hoặc chưa có ai nợ.");
+        notifyAdmins( "Tất cả thành viên đều đã đóng đủ tiền hoặc chưa có ai nợ.");
         return;
     }
 
     let successCount = 0;
 
     for (const user of unpaidUsers) {
-        if (user.id === ADMIN_ID) continue;
+        if (isAdmin(user.id)) continue;
 
         const shortId = user.id.length > 6 ? user.id.slice(-6) : user.id;
         const transactionCode = `YTPF${cleanMonthKey}${shortId}`;
@@ -270,15 +272,15 @@ async function sendBillToPendingUsers() {
 
         } catch (error) {
             console.error(`Lỗi gửi cho ${user.name}: ${error.message}`);
-            bot.sendMessage(ADMIN_ID, `Lỗi gửi bill cho ${user.name}: ${error.message}`);
+            notifyAdmins( `Lỗi gửi bill cho ${user.name}: ${error.message}`);
         }
         await new Promise(r => setTimeout(r, 1000));
     }
 
     if (successCount > 0) {
-        bot.sendMessage(ADMIN_ID, `Đã quét xong. Gửi bill thành công cho ${successCount} thành viên.`);
+        notifyAdmins( `Đã quét xong. Gửi bill thành công cho ${successCount} thành viên.`);
     } else {
-        bot.sendMessage(ADMIN_ID, `Quét xong nhưng không gửi được bill nào.`);
+        notifyAdmins( `Quét xong nhưng không gửi được bill nào.`);
     }
 }
 
@@ -312,7 +314,7 @@ async function sendDailyReportToAdmin() {
         const today = new Date().toLocaleDateString('vi-VN');
         const report = `BÁO CÁO THU PHÍ NGÀY ${today}\n\nTháng: ${monthKey}\nTiến độ: ${paidCount}/${list.length} người đã đóng.\n\nCHI TIẾT THÀNH VIÊN:\n\n${details}`;
 
-        bot.sendMessage(ADMIN_ID, report);
+        notifyAdmins( report);
 
     } catch (e) {
         console.error("Lỗi gửi báo cáo:", e);
@@ -329,7 +331,7 @@ async function broadcastMessage(messageContent) {
         } catch (error) { }
         await new Promise(r => setTimeout(r, 500));
     }
-    bot.sendMessage(ADMIN_ID, `Đã gửi thông báo thành công cho ${count} thành viên.`);
+    notifyAdmins( `Đã gửi thông báo thành công cho ${count} thành viên.`);
 }
 
 bot.onText(/\/dangky(.*)/, async (msg, match) => {
@@ -353,7 +355,7 @@ bot.onText(/\/dangky(.*)/, async (msg, match) => {
         } else {
             await db.run('INSERT INTO users (id, name, status) VALUES (?, ?, ?)', [userId, inputName, 'pending']);
             bot.sendMessage(userId, `Đã ghi nhận tên: "${inputName}". Vui lòng chờ Admin xác nhận...`);
-            bot.sendMessage(ADMIN_ID, `[YÊU CẦU MỚI]\nTên: ${inputName}\nID: ${userId}\n\nLệnh duyệt: /xacnhan ${userId}`);
+            notifyAdmins( `[YÊU CẦU MỚI]\nTên: ${inputName}\nID: ${userId}\n\nLệnh duyệt: /xacnhan ${userId}`);
         }
     } catch (e) {
         bot.sendMessage(userId, "Lỗi hệ thống.");
@@ -364,24 +366,24 @@ bot.onText(/\/huy(?:\s+(.+))?/, async (msg, match) => {
     const userId = String(msg.chat.id);
     const targetInput = match[1] ? match[1].trim() : null;
 
-    if (userId === ADMIN_ID && targetInput) {
+    if (isAdmin(userId) && targetInput) {
         try {
             const user = await resolveActiveUser(targetInput);
             if (!user) {
-                bot.sendMessage(ADMIN_ID, `Không tìm thấy thành viên với STT/ID: ${targetInput}`);
+                notifyAdmins( `Không tìm thấy thành viên với STT/ID: ${targetInput}`);
                 return;
             }
             await db.run('DELETE FROM users WHERE id = ?', [user.id]);
             await db.run('DELETE FROM payments WHERE user_id = ?', [user.id]);
-            bot.sendMessage(ADMIN_ID, `Đã xóa thành công thành viên: ${user.name} (${user.id})`);
+            notifyAdmins( `Đã xóa thành công thành viên: ${user.name} (${user.id})`);
         } catch (e) {
-            bot.sendMessage(ADMIN_ID, "Lỗi database.");
+            notifyAdmins( "Lỗi database.");
         }
         return;
     }
 
-    if (userId === ADMIN_ID && !targetInput) {
-        bot.sendMessage(ADMIN_ID, "Admin dùng lệnh: /huy <STT hoặc ID> để xóa thành viên.");
+    if (isAdmin(userId) && !targetInput) {
+        notifyAdmins( "Admin dùng lệnh: /huy <STT hoặc ID> để xóa thành viên.");
         return;
     }
 
@@ -394,42 +396,42 @@ bot.onText(/\/huy(?:\s+(.+))?/, async (msg, match) => {
         await db.run('DELETE FROM users WHERE id = ?', [userId]);
         await db.run('DELETE FROM payments WHERE user_id = ?', [userId]);
         bot.sendMessage(userId, "Bạn đã hủy đăng ký thành công.");
-        bot.sendMessage(ADMIN_ID, `Cảnh báo: Thành viên ${user.name} vừa hủy đăng ký.`);
+        notifyAdmins( `Cảnh báo: Thành viên ${user.name} vừa hủy đăng ký.`);
     } catch (e) { }
 });
 
 bot.onText(/\/xacnhan (.+)/, async (msg, match) => {
-    if (String(msg.chat.id) !== ADMIN_ID) return;
+    if (!isAdmin(msg.chat.id)) return;
     const targetId = match[1].trim();
 
     try {
         const result = await db.run("UPDATE users SET status = 'active' WHERE id = ?", [targetId]);
         if (result.changes > 0) {
-            bot.sendMessage(ADMIN_ID, `Đã duyệt thành công ID: ${targetId}`);
+            notifyAdmins( `Đã duyệt thành công ID: ${targetId}`);
             bot.sendMessage(targetId, "Tài khoản đã được duyệt!");
             await initMonthlyPayments();
         } else {
-            bot.sendMessage(ADMIN_ID, "Không tìm thấy ID này.");
+            notifyAdmins( "Không tìm thấy ID này.");
         }
     } catch (e) {
-        bot.sendMessage(ADMIN_ID, "Lỗi Database.");
+        notifyAdmins( "Lỗi Database.");
     }
 });
 
 bot.onText(/\/tinhtrang/, async (msg) => {
-    if (String(msg.chat.id) !== ADMIN_ID) return;
+    if (!isAdmin(msg.chat.id)) return;
     await sendDailyReportToAdmin();
 });
 
 bot.onText(/\/dathanhtoan (.+)/, async (msg, match) => {
-    if (String(msg.chat.id) !== ADMIN_ID) return;
+    if (!isAdmin(msg.chat.id)) return;
     const targetInput = match[1].trim();
     const monthKey = getCurrentMonthKey();
 
     try {
         const user = await resolveActiveUser(targetInput);
         if (!user) {
-            bot.sendMessage(ADMIN_ID, `Không tìm thấy thành viên với STT/ID: ${targetInput}`);
+            notifyAdmins( `Không tìm thấy thành viên với STT/ID: ${targetInput}`);
             return;
         }
 
@@ -437,16 +439,16 @@ bot.onText(/\/dathanhtoan (.+)/, async (msg, match) => {
         const currentAmount = configAmt ? configAmt.value : '30000';
 
         await db.run("INSERT OR REPLACE INTO payments (user_id, month_key, status, amount_paid) VALUES (?, ?, 'paid', ?)", [user.id, monthKey, currentAmount]);
-        bot.sendMessage(ADMIN_ID, `Đã set thủ công trạng thái ĐÃ ĐÓNG cho [${user.name}] (ID: ${user.id})`);
+        notifyAdmins( `Đã set thủ công trạng thái ĐÃ ĐÓNG cho [${user.name}] (ID: ${user.id})`);
         bot.sendMessage(user.id, `Admin xác nhận bạn đã đóng tiền tháng ${monthKey}.`);
         await checkCompletionAndNotify(monthKey);
     } catch (e) {
-        bot.sendMessage(ADMIN_ID, "Lỗi database.");
+        notifyAdmins( "Lỗi database.");
     }
 });
 
 bot.onText(/\/skipthangnay/, async (msg) => {
-    if (String(msg.chat.id) !== ADMIN_ID) return;
+    if (!isAdmin(msg.chat.id)) return;
     const monthKey = getCurrentMonthKey();
 
     try {
@@ -459,23 +461,23 @@ bot.onText(/\/skipthangnay/, async (msg) => {
             await db.run("INSERT OR REPLACE INTO payments (user_id, month_key, status, amount_paid) VALUES (?, ?, 'paid', ?)", [user.id, monthKey, currentAmount]);
             count++;
         }
-        bot.sendMessage(ADMIN_ID, `Đã SKIP tháng ${monthKey}. Đã set ${count} thành viên thành ĐÃ ĐÓNG.`);
+        notifyAdmins( `Đã SKIP tháng ${monthKey}. Đã set ${count} thành viên thành ĐÃ ĐÓNG.`);
     } catch (e) {
-        bot.sendMessage(ADMIN_ID, "Lỗi khi skip tháng.");
+        notifyAdmins( "Lỗi khi skip tháng.");
     }
 });
 
 bot.onText(/\/settien (.+)/, async (msg, match) => {
-    if (String(msg.chat.id) !== ADMIN_ID) return;
+    if (!isAdmin(msg.chat.id)) return;
     const amount = match[1].trim();
-    if (isNaN(amount)) return bot.sendMessage(ADMIN_ID, "Số tiền không hợp lệ.");
+    if (isNaN(amount)) return notifyAdmins( "Số tiền không hợp lệ.");
 
     await db.run("INSERT OR REPLACE INTO config (key, value) VALUES ('amount', ?)", [amount]);
-    bot.sendMessage(ADMIN_ID, `Đã cập nhật số tiền thu hàng tháng thành: ${amount} VNĐ`);
+    notifyAdmins( `Đã cập nhật số tiền thu hàng tháng thành: ${amount} VNĐ`);
 });
 
 bot.onText(/\/config/, async (msg) => {
-    if (String(msg.chat.id) !== ADMIN_ID) return;
+    if (!isAdmin(msg.chat.id)) return;
 
     const day = await db.get("SELECT value FROM config WHERE key = 'payment_day'");
     const amt = await db.get("SELECT value FROM config WHERE key = 'amount'");
@@ -488,50 +490,50 @@ Tổng thành viên: ${users.count}
 Ngân hàng: ${BANK_ID} - ${ACCOUNT_NO}
 Sepay Token: ${process.env.SEPAY_API_TOKEN ? 'Đã cài đặt' : 'Chưa có'}`;
 
-    bot.sendMessage(ADMIN_ID, info);
+    notifyAdmins( info);
 });
 
 bot.onText(/\/thongbaodongtien/, async (msg) => {
-    if (String(msg.chat.id) !== ADMIN_ID) return;
-    bot.sendMessage(ADMIN_ID, "Đang quét và gửi thông báo đòi nợ...");
+    if (!isAdmin(msg.chat.id)) return;
+    notifyAdmins( "Đang quét và gửi thông báo đòi nợ...");
     await sendBillToPendingUsers();
 });
 
 bot.onText(/\/chonngay (.+)/, async (msg, match) => {
-    if (String(msg.chat.id) !== ADMIN_ID) return;
+    if (!isAdmin(msg.chat.id)) return;
     const day = parseInt(match[1].trim());
 
     if (isNaN(day) || day < 1 || day > 24) {
-        bot.sendMessage(ADMIN_ID, "Ngày không hợp lệ.");
+        notifyAdmins( "Ngày không hợp lệ.");
         return;
     }
     await db.run("INSERT OR REPLACE INTO config (key, value) VALUES ('payment_day', ?)", [String(day)]);
-    bot.sendMessage(ADMIN_ID, `Đã cập nhật ngày thu tiền tự động: Ngày ${day} hàng tháng.`);
+    notifyAdmins( `Đã cập nhật ngày thu tiền tự động: Ngày ${day} hàng tháng.`);
 });
 
 bot.onText(/\/thongbao (.+)/, async (msg, match) => {
-    if (String(msg.chat.id) !== ADMIN_ID) return;
+    if (!isAdmin(msg.chat.id)) return;
     const content = match[1].trim();
-    bot.sendMessage(ADMIN_ID, `Đang gửi thông báo tới tất cả thành viên...`);
+    notifyAdmins( `Đang gửi thông báo tới tất cả thành viên...`);
     await broadcastMessage(content);
 });
 
 bot.onText(/\/nhantin (\S+) (.+)/, async (msg, match) => {
-    if (String(msg.chat.id) !== ADMIN_ID) return;
+    if (!isAdmin(msg.chat.id)) return;
     const targetInput = match[1].trim();
     const messageContent = match[2].trim();
 
     try {
         const user = await resolveActiveUser(targetInput);
         if (!user) {
-            bot.sendMessage(ADMIN_ID, `Không tìm thấy thành viên với STT/ID: ${targetInput}`);
+            notifyAdmins( `Không tìm thấy thành viên với STT/ID: ${targetInput}`);
             return;
         }
 
         await bot.sendMessage(user.id, `ADMIN NHẮN:\n${messageContent}`);
-        bot.sendMessage(ADMIN_ID, `Đã gửi tin nhắn cho [${user.name}] (ID: ${user.id})`);
+        notifyAdmins( `Đã gửi tin nhắn cho [${user.name}] (ID: ${user.id})`);
     } catch (e) {
-        bot.sendMessage(ADMIN_ID, `Lỗi: Không thể gửi tin cho user ${targetInput}.`);
+        notifyAdmins( `Lỗi: Không thể gửi tin cho user ${targetInput}.`);
     }
 });
 
@@ -541,7 +543,7 @@ bot.onText(/\/id/, (msg) => {
 
 bot.onText(/\/help/, (msg) => {
     const userId = String(msg.chat.id);
-    if (userId === ADMIN_ID) {
+    if (isAdmin(userId)) {
         bot.sendMessage(userId, `MENU ADMIN:
 /test: Test gửi QR cho Admin
 /xacnhan <ID> : Duyệt User
@@ -566,7 +568,7 @@ bot.onText(/\/help/, (msg) => {
 
 bot.onText(/\/test/, async (msg) => {
     const userId = String(msg.chat.id);
-    if (userId !== ADMIN_ID) return;
+    if (!isAdmin(userId)) return;
 
     bot.sendMessage(userId, "Đang test bắn link QR...");
 
