@@ -8,7 +8,6 @@ Bot Zalo (Zapps) hỗ trợ nhắc đóng tiền định kỳ hàng tháng và t
 - Tự động tạo QR VietQR theo tháng và gửi nhắc nợ cho thành viên chưa đóng.
 - Nhận webhook từ SePay (`/sw`) để tự động đối soát mã giao dịch và cập nhật trạng thái đã đóng.
 - Lệnh `/test` tạo QR kiểm tra và tự động bắt webhook SePay báo kết quả về Admin.
-- Lệnh `/batthongbaoadmin` bật/tắt gửi QR nhắc nợ cho Admin (mặc định tắt).
 - Lưu trữ dữ liệu bằng SQLite (`./data/database.sqlite`).
 
 ## Biến môi trường (`.env` / Docker / Coolify)
@@ -32,4 +31,4 @@ Bot Zalo (Zapps) hỗ trợ nhắc đóng tiền định kỳ hàng tháng và t
 
 ## Lệnh cơ bản
 - Thành viên: `/dangky <tên>`, `/huy`
-- Admin: `/xacnhan <id>`, `/huy <stt|id>`, `/setpaid <stt|id>`, `/skip`, `/setamount <số_tiền>`, `/setday <ngày>`, `/check`, `/info`, `/sendall <nội_dung>`, `/batthongbaoadmin`, `/test`
+- Admin: `/xacnhan <id>`, `/huy <stt|id>`, `/setpaid <stt|id>`, `/skip`, `/setamount <số_tiền>`, `/setday <ngày>`, `/check`, `/info`, `/sendall <nội_dung>`, `/test`

@@ -109,14 +109,6 @@ app.post(WEBHOOK_PATH, (req, res) => {
     res.sendStatus(200);
 });
 
-bot.onText(/\/batthongbaoadmin/, async (msg) => {
-    if (!isAdmin(msg.chat.id)) return;
-    const current = await db.get("SELECT value FROM config WHERE key = 'notify_admin'");
-    const nextVal = current?.value === '1' ? '0' : '1';
-    await db.run("INSERT OR REPLACE INTO config (key, value) VALUES ('notify_admin', ?)", [nextVal]);
-    bot.sendMessage(msg.chat.id, `Đã ${nextVal === '1' ? 'BẬT' : 'TẮT'} gửi thông báo QR cho Admin.`);
-});
-
 async function resolveActiveUser(targetInput) {
     const cleanInput = String(targetInput).trim();
     const indexNum = parseInt(cleanInput, 10);
@@ -295,11 +287,7 @@ async function sendBillToPendingUsers({ createNewMonth = true, isManual = false 
 
     let successCount = 0;
 
-    const configNotifyAdmin = await db.get("SELECT value FROM config WHERE key = 'notify_admin'");
-    const shouldNotifyAdmin = configNotifyAdmin?.value === '1';
-
     for (const user of unpaidUsers) {
-        if (isAdmin(user.id) && !shouldNotifyAdmin) continue;
 
         const latestYear = user.latest_ym.slice(0, 4);
         const latestMonth = user.latest_ym.slice(4, 6);
@@ -615,7 +603,6 @@ bot.onText(/\/help/, (msg) => {
 /config : Xem cấu hình
 /thongbaodongtien : Đòi nợ thủ công
 /chonngay <1-28> : Set ngày tự động
-/batthongbaoadmin : Bật/tắt gửi QR cho Admin
 /thongbao <nd> : Gửi tin toàn bộ`);
     } else {
         bot.sendMessage(userId, `MENU USER:
