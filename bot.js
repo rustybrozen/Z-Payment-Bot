@@ -139,7 +139,11 @@ async function checkCompletionAndNotify(monthKey) {
         const totalPaid = await db.get("SELECT count(*) as count FROM payments WHERE month_key = ? AND status = 'paid'", [monthKey]);
 
         if (totalActive.count > 0 && totalPaid.count === totalActive.count) {
-            notifyAdmins( `Tất cả thành viên đã đóng đủ tiền tháng ${monthKey}!`);
+            const notified = await db.get("SELECT value FROM config WHERE key = 'notified_full_month'");
+            if (notified?.value !== monthKey) {
+                await db.run("INSERT OR REPLACE INTO config (key, value) VALUES ('notified_full_month', ?)", [monthKey]);
+                notifyAdmins(`Tất cả thành viên đã đóng đủ tiền tháng ${monthKey}!`);
+            }
         }
     } catch (e) {
         console.error(e);
@@ -186,24 +190,51 @@ app.post('/sw', async (req, res) => {
                 }
 
                 const user = await db.get("SELECT name FROM users WHERE id = ?", [payment.user_id]);
-                const currentPaid = payment.amount_paid || 0;
-                const newTotalPaid = currentPaid + incomingAmount;
-                const remaining = requiredAmount - newTotalPaid;
+                const userUnpaids = await db.all(
+                    "SELECT * FROM payments WHERE user_id = ? AND status = 'unpaid' ORDER BY (substr(month_key, 4, 4) || substr(month_key, 1, 2)) ASC",
+                    [payment.user_id]
+                );
 
-                if (newTotalPaid >= requiredAmount) {
-                    await db.run("UPDATE payments SET status = 'paid', amount_paid = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ? AND month_key = ?", [newTotalPaid, payment.user_id, payment.month_key]);
+                let leftover = incomingAmount;
+                const paidMonths = [];
 
-                    const successMsg = `XÁC NHẬN THANH TOÁN THÀNH CÔNG\n\nTháng: ${payment.month_key}\nĐã nhận: ${newTotalPaid} VNĐ\n\nCảm ơn bạn đã thanh toán!`;
+                for (const row of userUnpaids) {
+                    if (leftover <= 0) break;
+                    const paidSoFar = row.amount_paid || 0;
+                    const need = Math.max(0, requiredAmount - paidSoFar);
+
+                    if (leftover >= need) {
+                        await db.run(
+                            "UPDATE payments SET status = 'paid', amount_paid = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ? AND month_key = ?",
+                            [requiredAmount, row.user_id, row.month_key]
+                        );
+                        leftover -= need;
+                        paidMonths.push(row.month_key);
+                    } else {
+                        await db.run(
+                            "UPDATE payments SET amount_paid = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ? AND month_key = ?",
+                            [paidSoFar + leftover, row.user_id, row.month_key]
+                        );
+                        leftover = 0;
+                    }
+                }
+
+                const remainingUnpaids = await db.all(
+                    "SELECT amount_paid FROM payments WHERE user_id = ? AND status = 'unpaid'",
+                    [payment.user_id]
+                );
+                const totalRemaining = remainingUnpaids.reduce((sum, r) => sum + Math.max(0, requiredAmount - (r.amount_paid || 0)), 0);
+
+                if (totalRemaining === 0) {
+                    const monthsText = paidMonths.join(', ') || payment.month_key;
+                    const successMsg = `XÁC NHẬN THANH TOÁN THÀNH CÔNG\n\nTháng: ${monthsText}\nĐã nhận: ${incomingAmount} VNĐ\n\nCảm ơn bạn đã thanh toán!`;
                     await bot.sendMessage(payment.user_id, successMsg);
-                    await notifyAdmins( `User ${user ? user.name : payment.user_id} đã đóng ĐỦ tiền (${newTotalPaid}đ) - Tháng ${payment.month_key}`);
-
-                    await checkCompletionAndNotify(payment.month_key);
+                    await notifyAdmins(`User ${user ? user.name : payment.user_id} đã đóng ĐỦ tiền (${incomingAmount}đ) - Tháng ${monthsText}`);
+                    await checkCompletionAndNotify(getCurrentMonthKey());
                 } else {
-                    await db.run("UPDATE payments SET amount_paid = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ? AND month_key = ?", [newTotalPaid, payment.user_id, payment.month_key]);
-
-                    const failMsg = `THÔNG BÁO CỘNG DỒN:\n\nHệ thống vừa nhận: ${incomingAmount} VNĐ\nTổng đã đóng: ${newTotalPaid} VNĐ\nSố tiền cần đóng: ${requiredAmount} VNĐ\n\nCòn thiếu: ${remaining} VNĐ\nVui lòng chuyển nốt số còn lại nhé!`;
+                    const failMsg = `THÔNG BÁO CỘNG DỒN:\n\nHệ thống vừa nhận: ${incomingAmount} VNĐ\nCòn thiếu tổng cộng: ${totalRemaining} VNĐ\nVui lòng chuyển nốt số còn lại nhé!`;
                     await bot.sendMessage(payment.user_id, failMsg);
-                    await notifyAdmins( `User ${user ? user.name : payment.user_id} đóng thiếu.\nTổng đã đóng: ${newTotalPaid}\nCòn thiếu: ${remaining}`);
+                    await notifyAdmins(`User ${user ? user.name : payment.user_id} đóng thiếu.\nVừa nhận: ${incomingAmount}đ\nCòn thiếu: ${totalRemaining}đ`);
                 }
 
                 return res.json({ success: true });
@@ -230,28 +261,35 @@ async function initMonthlyPayments() {
     }
 }
 
-async function sendBillToPendingUsers() {
+async function sendBillToPendingUsers({ createNewMonth = true, isManual = false } = {}) {
     const monthKey = getCurrentMonthKey();
-    const cleanMonthKey = getCleanMonthKey();
     const d = new Date();
     const monthStr = String(d.getMonth() + 1).padStart(2, '0');
     const yearStr = d.getFullYear();
 
-    await initMonthlyPayments();
+    if (createNewMonth) {
+        await initMonthlyPayments();
+    }
 
     const configAmt = await db.get("SELECT value FROM config WHERE key = 'amount'");
-    const currentAmount = configAmt ? configAmt.value : '30000';
+    const requiredAmount = parseInt(configAmt ? configAmt.value : (process.env.DEFAULT_AMOUNT || '30000'));
 
     const unpaidUsers = await db.all(`
-        SELECT u.id, u.name, p.amount_paid 
-        FROM users u 
-        JOIN payments p ON u.id = p.user_id 
-        WHERE p.month_key = ? AND p.status = 'unpaid' AND u.status = 'active'
+        SELECT u.id, u.name,
+               SUM(? - COALESCE(p.amount_paid, 0)) AS total_remaining,
+               MAX(substr(p.month_key, 4, 4) || substr(p.month_key, 1, 2)) AS latest_ym
+        FROM users u
+        JOIN payments p ON u.id = p.user_id
+        WHERE p.status = 'unpaid' AND u.status = 'active'
+        GROUP BY u.id, u.name
+        HAVING total_remaining > 0
         ORDER BY u.joined_at ASC, u.id ASC
-    `, [monthKey]);
+    `, [requiredAmount]);
 
     if (unpaidUsers.length === 0) {
-        notifyAdmins( "Tất cả thành viên đều đã đóng đủ tiền hoặc chưa có ai nợ.");
+        if (isManual) {
+            notifyAdmins("Tất cả thành viên đều đã đóng đủ tiền hoặc chưa có ai nợ.");
+        }
         return;
     }
 
@@ -263,12 +301,14 @@ async function sendBillToPendingUsers() {
     for (const user of unpaidUsers) {
         if (isAdmin(user.id) && !shouldNotifyAdmin) continue;
 
+        const latestYear = user.latest_ym.slice(0, 4);
+        const latestMonth = user.latest_ym.slice(4, 6);
+        const targetMonthKey = `${latestMonth}-${latestYear}`;
         const shortId = user.id.length > 6 ? user.id.slice(-6) : user.id;
-        const transactionCode = `${TX_PREFIX}${cleanMonthKey}${shortId}`;
-        const paidSoFar = user.amount_paid || 0;
-        const remaining = parseInt(currentAmount) - paidSoFar;
+        const transactionCode = `${TX_PREFIX}${latestMonth}${latestYear}${shortId}`;
+        const remaining = user.total_remaining;
 
-        await db.run("UPDATE payments SET transaction_code = ? WHERE user_id = ? AND month_key = ?", [transactionCode, user.id, monthKey]);
+        await db.run("UPDATE payments SET transaction_code = ? WHERE user_id = ? AND month_key = ?", [transactionCode, user.id, targetMonthKey]);
 
         try {
             const encodedAccountName = encodeURIComponent(ACCOUNT_NAME);
@@ -515,7 +555,7 @@ Sepay Token: ${process.env.SEPAY_API_TOKEN ? 'Đã cài đặt' : 'Chưa có'}`;
 bot.onText(/\/thongbaodongtien/, async (msg) => {
     if (!isAdmin(msg.chat.id)) return;
     notifyAdmins( "Đang quét và gửi thông báo đòi nợ...");
-    await sendBillToPendingUsers();
+    await sendBillToPendingUsers({ createNewMonth: true, isManual: true });
 });
 
 bot.onText(/\/chonngay (.+)/, async (msg, match) => {
@@ -634,8 +674,15 @@ cron.schedule('0 9 * * *', async () => {
 
         if (currentDay >= paymentDay) {
             console.log("Kiểm tra thanh toán định kỳ...");
-            await sendBillToPendingUsers();
+            await sendBillToPendingUsers({ createNewMonth: true, isManual: false });
             await sendDailyReportToAdmin();
+        } else {
+            const hasOldUnpaid = await db.get("SELECT 1 FROM payments WHERE status = 'unpaid' LIMIT 1");
+            if (hasOldUnpaid) {
+                console.log("Nhắc nợ quá hạn từ tháng trước...");
+                await sendBillToPendingUsers({ createNewMonth: false, isManual: false });
+                await sendDailyReportToAdmin();
+            }
         }
     } catch (e) {
         console.error(e);
