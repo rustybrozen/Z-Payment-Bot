@@ -575,6 +575,7 @@ bot.onText(/\/help/, (msg) => {
 /config : Xem cấu hình
 /thongbaodongtien : Đòi nợ thủ công
 /chonngay <1-24> : Set ngày tự động
+/batthongbaoadmin : Bật/tắt gửi QR cho Admin
 /thongbao <nd> : Gửi tin toàn bộ`);
     } else {
         bot.sendMessage(userId, `MENU USER:
