@@ -522,7 +522,7 @@ bot.onText(/\/chonngay (.+)/, async (msg, match) => {
     if (!isAdmin(msg.chat.id)) return;
     const day = parseInt(match[1].trim());
 
-    if (isNaN(day) || day < 1 || day > 24) {
+    if (isNaN(day) || day < 1 || day > 28) {
         notifyAdmins( "Ngày không hợp lệ.");
         return;
     }
@@ -574,7 +574,7 @@ bot.onText(/\/help/, (msg) => {
 /settien <số tiền> : Chỉnh tiền
 /config : Xem cấu hình
 /thongbaodongtien : Đòi nợ thủ công
-/chonngay <1-24> : Set ngày tự động
+/chonngay <1-28> : Set ngày tự động
 /batthongbaoadmin : Bật/tắt gửi QR cho Admin
 /thongbao <nd> : Gửi tin toàn bộ`);
     } else {
