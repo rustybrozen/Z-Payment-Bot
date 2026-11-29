@@ -22,6 +22,7 @@ const TOKEN = process.env.ZAPPS_TOKEN;
 const BANK_ID = process.env.BANK_ID;
 const ACCOUNT_NO = process.env.ACCOUNT_NO;
 const ACCOUNT_NAME = process.env.ACCOUNT_NAME;
+const TX_PREFIX = process.env.TX_PREFIX || 'YTPF';
 
 const bot = new TelegramBot(TOKEN, {
     polling: false,
@@ -256,7 +257,7 @@ async function sendBillToPendingUsers() {
         if (isAdmin(user.id) && !shouldNotifyAdmin) continue;
 
         const shortId = user.id.length > 6 ? user.id.slice(-6) : user.id;
-        const transactionCode = `YTPF${cleanMonthKey}${shortId}`;
+        const transactionCode = `${TX_PREFIX}${cleanMonthKey}${shortId}`;
         const paidSoFar = user.amount_paid || 0;
         const remaining = parseInt(currentAmount) - paidSoFar;
 
