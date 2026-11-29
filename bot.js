@@ -33,6 +33,7 @@ const app = express();
 app.use(bodyParser.json());
 
 let db;
+let activeTest = null;
 
 function getCurrentMonthKey() {
     const d = new Date();
@@ -167,6 +168,12 @@ app.post('/sw', async (req, res) => {
 
         const content = (data.content || '').toLowerCase();
         const incomingAmount = parseInt(data.transferAmount) || 0;
+
+        if (activeTest && content.includes(activeTest.code.toLowerCase())) {
+            await bot.sendMessage(activeTest.chatId, `[TEST WEBHOOK OK]\nĐã nhận webhook SePay!\nMã: ${activeTest.code}\nSố tiền: ${incomingAmount} VNĐ\nNội dung: ${data.content}`);
+            activeTest = null;
+            return res.json({ success: true });
+        }
 
         const pendingPayments = await db.all("SELECT * FROM payments WHERE status = 'unpaid'");
         const configAmt = await db.get("SELECT value FROM config WHERE key = 'amount'");
@@ -594,7 +601,8 @@ bot.onText(/\/test/, async (msg) => {
         const currentAmount = configAmt ? configAmt.value : (process.env.DEFAULT_AMOUNT || '30000');
         const remaining = parseInt(currentAmount);
 
-        const transactionCode = `YTPF${cleanMonthKey}TEST`;
+        const transactionCode = `${TX_PREFIX}${cleanMonthKey}TEST`;
+        activeTest = { code: transactionCode, chatId: userId, amount: remaining };
         const encodedAccountName = encodeURIComponent(ACCOUNT_NAME);
         const encodedTransactionCode = encodeURIComponent(transactionCode);
         const dynamicQrUrl = `https://qr.sepay.vn/img?bank=${BANK_ID}&acc=${ACCOUNT_NO}&template=compact&amount=${remaining}&des=${encodedTransactionCode}`;
