@@ -35,11 +35,16 @@ app.use(bodyParser.json());
 let db;
 let activeTest = null;
 
-function getCurrentMonthKey() {
-    const d = new Date();
+async function getBillingMonthKey(now = new Date()) {
+    const result = await db.get("SELECT value FROM config WHERE key = 'payment_day'");
+    const paymentDay = result ? parseInt(result.value, 10) : 1;
+    const d = new Date(now.getTime());
+    if (d.getDate() < paymentDay) {
+        d.setDate(1);
+        d.setMonth(d.getMonth() - 1);
+    }
     const month = String(d.getMonth() + 1).padStart(2, '0');
-    const year = d.getFullYear();
-    return `${month}-${year}`;
+    return `${month}-${d.getFullYear()}`;
 }
 
 function getCleanMonthKey() {
@@ -98,6 +103,13 @@ function getCleanMonthKey() {
     if (!configAmount) {
         await db.run("INSERT INTO config (key, value) VALUES ('amount', ?)", [process.env.DEFAULT_AMOUNT || '30000']);
     }
+
+    const billingMonthKey = await getBillingMonthKey();
+    const billingYM = billingMonthKey.slice(3, 7) + billingMonthKey.slice(0, 2);
+    await db.run(
+        "DELETE FROM payments WHERE status = 'unpaid' AND COALESCE(amount_paid, 0) = 0 AND (substr(month_key, 4, 4) || substr(month_key, 1, 2)) > ?",
+        [billingYM]
+    );
 
     console.log("Hệ thống đã khởi động thành công.");
 })();
@@ -222,7 +234,7 @@ app.post('/sw', async (req, res) => {
                     const successMsg = `XÁC NHẬN THANH TOÁN THÀNH CÔNG\n\nTháng: ${monthsText}\nĐã nhận: ${incomingAmount} VNĐ\n\nCảm ơn bạn đã thanh toán!`;
                     await bot.sendMessage(payment.user_id, successMsg);
                     await notifyAdmins(`User ${user ? user.name : payment.user_id} đã đóng ĐỦ tiền (${incomingAmount}đ) - Tháng ${monthsText}`);
-                    await checkCompletionAndNotify(getCurrentMonthKey());
+                    await checkCompletionAndNotify(await getBillingMonthKey());
                 } else {
                     const failMsg = `THÔNG BÁO CỘNG DỒN:\n\nHệ thống vừa nhận: ${incomingAmount} VNĐ\nCòn thiếu tổng cộng: ${totalRemaining} VNĐ\nVui lòng chuyển nốt số còn lại nhé!`;
                     await bot.sendMessage(payment.user_id, failMsg);
@@ -242,7 +254,7 @@ app.post('/sw', async (req, res) => {
 });
 
 async function initMonthlyPayments() {
-    const monthKey = getCurrentMonthKey();
+    const monthKey = await getBillingMonthKey();
     const users = await db.all("SELECT id FROM users WHERE status = 'active'");
 
     for (const user of users) {
@@ -254,10 +266,8 @@ async function initMonthlyPayments() {
 }
 
 async function sendBillToPendingUsers({ createNewMonth = true, isManual = false } = {}) {
-    const monthKey = getCurrentMonthKey();
-    const d = new Date();
-    const monthStr = String(d.getMonth() + 1).padStart(2, '0');
-    const yearStr = d.getFullYear();
+    const monthKey = await getBillingMonthKey();
+    const [monthStr, yearStr] = monthKey.split('-');
 
     if (createNewMonth) {
         await initMonthlyPayments();
@@ -332,8 +342,7 @@ async function sendBillToPendingUsers({ createNewMonth = true, isManual = false 
 }
 
 async function sendDailyReportToAdmin() {
-    const monthKey = getCurrentMonthKey();
-    await initMonthlyPayments();
+    const monthKey = await getBillingMonthKey();
 
     try {
         const list = await db.all(`
@@ -473,7 +482,7 @@ bot.onText(/\/tinhtrang/, async (msg) => {
 bot.onText(/\/dathanhtoan (.+)/, async (msg, match) => {
     if (!isAdmin(msg.chat.id)) return;
     const targetInput = match[1].trim();
-    const monthKey = getCurrentMonthKey();
+    const monthKey = await getBillingMonthKey();
 
     try {
         const user = await resolveActiveUser(targetInput);
@@ -496,7 +505,7 @@ bot.onText(/\/dathanhtoan (.+)/, async (msg, match) => {
 
 bot.onText(/\/skipthangnay/, async (msg) => {
     if (!isAdmin(msg.chat.id)) return;
-    const monthKey = getCurrentMonthKey();
+    const monthKey = await getBillingMonthKey();
 
     try {
         const configAmt = await db.get("SELECT value FROM config WHERE key = 'amount'");
